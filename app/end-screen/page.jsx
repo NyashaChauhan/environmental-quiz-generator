@@ -1,9 +1,12 @@
-
 'use client'
 
 import { useEffect, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { pickRandom } from '../utils'
+import {
+    HOME_FORM_STORAGE_KEY,
+    formatTopicLabel,
+} from '../utils/topicUtils'
 import { endMessages } from '../constants/endMessages'
 import { gifs } from '../constants/gifs'
 import useWindowSize from 'react-use/lib/useWindowSize'
@@ -15,6 +18,8 @@ const EndScreen = () => {
     const score = Number(params.get('score') || 0)
     const correct = Number(params.get('correct') || 0)
     const incorrect = Number(params.get('incorrect') || 0)
+    const rawTopic = params.get('topic') || ''
+    const displayTopic = formatTopicLabel(rawTopic)
 
     const [message, setMessage] = useState('')
     const [gif, setGif] = useState('')
@@ -50,9 +55,19 @@ const EndScreen = () => {
         setGif(pickRandom(gifs[grade]))
     }, [score])
 
+    const handleTryAnotherQuiz = () => {
+        if (typeof window !== 'undefined') {
+            try {
+                window.sessionStorage.removeItem(HOME_FORM_STORAGE_KEY)
+            } catch {
+                // Ignore storage errors
+            }
+        }
+        router.push('/')
+    }
+
     return (
         <main className="min-h-screen grid place-items-center px-4 py-12">
-            
             {percentage >= 80 && (
                 <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
                     <Confetti
@@ -65,7 +80,6 @@ const EndScreen = () => {
                 </div>
             )}
 
-
             <section className="z-10 w-full max-w-2xl text-center">
                 <p className="text-sm uppercase tracking-[0.25em] text-emerald-400">
                     Environmental Quiz Generator
@@ -74,6 +88,12 @@ const EndScreen = () => {
                 <h1 className="mt-5 text-4xl sm:text-5xl font-bold">
                     {resultTitle}
                 </h1>
+
+                {displayTopic && (
+                    <p className="mt-3 text-sm sm:text-base font-medium text-emerald-300">
+                        Topic: {displayTopic}
+                    </p>
+                )}
 
                 <div className="mt-8 rounded-2xl border border-emerald-400/40 p-8">
                     <p className="text-sm uppercase tracking-widest text-white/70">
@@ -86,14 +106,18 @@ const EndScreen = () => {
 
                     <div className="mt-6 grid grid-cols-2 gap-4">
                         <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/30 p-4">
-                            <p className="text-sm text-white/70">Correct Answers</p>
+                            <p className="text-sm text-white/70">
+                                Correct Answers
+                            </p>
                             <p className="mt-2 text-3xl font-bold text-emerald-400">
                                 {correct}
                             </p>
                         </div>
 
                         <div className="rounded-xl bg-red-500/10 border border-red-400/30 p-4">
-                            <p className="text-sm text-white/70">Incorrect Answers</p>
+                            <p className="text-sm text-white/70">
+                                Incorrect Answers
+                            </p>
                             <p className="mt-2 text-3xl font-bold text-red-400">
                                 {incorrect}
                             </p>
@@ -134,8 +158,9 @@ const EndScreen = () => {
                 </p>
 
                 <button
+                    type="button"
                     className="mt-8 rounded-lg border-2 border-emerald-400 px-7 py-3 font-semibold uppercase text-emerald-400 transition hover:bg-emerald-400/20"
-                    onClick={() => router.push('/')}
+                    onClick={handleTryAnotherQuiz}
                 >
                     Try Another Quiz
                 </button>
