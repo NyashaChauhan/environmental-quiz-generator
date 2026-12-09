@@ -7,6 +7,13 @@ import { motion, useSpring } from 'framer-motion'
 
 import LoadingScreen from '../components/LoadingScreen'
 import Question from '../components/Question'
+import {
+    areSameQuizSettings,
+    consumePendingRetakeQuiz,
+    getStoredQuizContext,
+    saveCompletedQuizContext,
+    validateAndFilterQuestions,
+} from '../utils/quizUtils'
 
 const QuizPage = () => {
     const params = useSearchParams()
@@ -15,9 +22,13 @@ const QuizPage = () => {
     const language = params.get('language') || 'environmental science'
     const difficulty = params.get('difficulty') || 'beginner'
     const topic = params.get('topic') || 'random'
-    const numQuestions = Number(params.get('numQuestions')) || 5
+    const parsedNum = Number(params.get('numQuestions'))
+    const numQuestions =
+        Number.isInteger(parsedNum) && parsedNum > 0 ? parsedNum : 5
+    const retakeId = params.get('retake') || ''
 
     const [quiz, setQuiz] = useState([])
+    const [attemptKey, setAttemptKey] = useState(() => retakeId || 'initial')
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState('')
 
@@ -32,11 +43,57 @@ const QuizPage = () => {
     })
 
     useEffect(() => {
-        const generateQuestions = async () => {
+        let isCancelled = false
+
+        const currentSettings = {
+            language,
+            difficulty,
+            topic,
+            numQuestions,
+        }
+
+        const loadQuiz = async () => {
             setIsLoading(true)
             setError('')
+            setQuiz([])
+            setNumSubmitted(0)
+            setNumCorrect(0)
+            setProgress(0)
+            scaleX.set(0)
+            setAttemptKey(retakeId || String(Date.now()))
+
+            if (retakeId) {
+                const preloadedQuestions = consumePendingRetakeQuiz(
+                    retakeId,
+                    currentSettings
+                )
+                if (preloadedQuestions) {
+                    saveCompletedQuizContext(
+                        currentSettings,
+                        preloadedQuestions.map((q) => q.query)
+                    )
+                    if (!isCancelled) {
+                        setQuiz(preloadedQuestions)
+                        setIsLoading(false)
+                        window.scrollTo({ top: 0, behavior: 'auto' })
+                    }
+                    return
+                }
+            }
 
             try {
+                const {
+                    settings: storedSettings,
+                    previousQuestions: storedPreviousQuestions,
+                } = getStoredQuizContext()
+
+                const previousQuestions = areSameQuizSettings(
+                    storedSettings,
+                    currentSettings
+                )
+                    ? storedPreviousQuestions
+                    : []
+
                 const response = await fetch('/api/chat', {
                     method: 'POST',
                     headers: {
@@ -47,6 +104,7 @@ const QuizPage = () => {
                         difficulty,
                         topic,
                         numQuestions,
+                        previousQuestions,
                     }),
                 })
 
@@ -56,47 +114,102 @@ const QuizPage = () => {
                 }
 
                 const data = await response.json()
+                const { validQuestions } = validateAndFilterQuestions(
+                    data?.questions,
+                    previousQuestions
+                )
 
-                if (!Array.isArray(data.questions) || data.questions.length === 0) {
-                    throw new Error('No questions were returned. Please try again.')
+                if (validQuestions.length !== numQuestions) {
+                    throw new Error(
+                        'No valid questions were returned. Please try again.'
+                    )
                 }
 
-                setQuiz(data.questions)
+                saveCompletedQuizContext(
+                    currentSettings,
+                    validQuestions.map((q) => q.query)
+                )
+
+                if (!isCancelled) {
+                    setQuiz(validQuestions)
+                    window.scrollTo({ top: 0, behavior: 'auto' })
+                }
             } catch (err) {
                 console.error('Quiz generation failed:', err)
-                setError(err.message || 'Something went wrong. Please try again.')
+                if (!isCancelled) {
+                    setError(
+                        err.message || 'Something went wrong. Please try again.'
+                    )
+                }
             } finally {
-                setIsLoading(false)
+                if (!isCancelled) {
+                    setIsLoading(false)
+                }
             }
         }
 
-        generateQuestions()
-    }, [])
+        loadQuiz()
+
+        return () => {
+            isCancelled = true
+        }
+    }, [language, difficulty, topic, numQuestions, retakeId, scaleX])
 
     useEffect(() => {
-        const newProgress = numQuestions > 0
-            ? numSubmitted / numQuestions
-            : 0
+        const newProgress =
+            numQuestions > 0 ? numSubmitted / numQuestions : 0
 
         setProgress(newProgress)
         scaleX.set(newProgress)
 
-        if (numSubmitted >= numQuestions && numQuestions > 0) {
+        if (
+            !isLoading &&
+            quiz.length > 0 &&
+            numSubmitted >= numQuestions &&
+            numQuestions > 0
+        ) {
             const score = numCorrect / numSubmitted
             const incorrect = numSubmitted - numCorrect
 
+            saveCompletedQuizContext(
+                { language, difficulty, topic, numQuestions },
+                quiz.map((q) => q.query)
+            )
+
             router.push(
-                `/end-screen?score=${score}&correct=${numCorrect}&incorrect=${incorrect}`
+                `/end-screen?score=${score}&correct=${numCorrect}&incorrect=${incorrect}&language=${encodeURIComponent(
+                    language
+                )}&difficulty=${encodeURIComponent(
+                    difficulty
+                )}&topic=${encodeURIComponent(topic)}&numQuestions=${numQuestions}`
             )
         }
-    }, [numSubmitted, numCorrect, numQuestions, router, scaleX])
+    }, [
+        numSubmitted,
+        numCorrect,
+        numQuestions,
+        isLoading,
+        quiz,
+        language,
+        difficulty,
+        topic,
+        router,
+        scaleX,
+    ])
 
     return (
         <div>
             <motion.div className="progress-bar" style={{ scaleX }} />
 
             {isLoading ? (
-                <LoadingScreen responseStream="" />
+                <LoadingScreen
+                    responseStream=""
+                    message={
+                        retakeId
+                            ? 'Generating a fresh quiz on the same topic...'
+                            : 'Generating Quiz...'
+                    }
+                />
             ) : error ? (
                 <div className="mx-auto max-w-xl px-6 pt-16 text-center">
                     <h2 className="text-2xl font-semibold">
@@ -117,7 +230,7 @@ const QuizPage = () => {
                     </h1>
 
                     {quiz.map((question, index) => (
-                        <div className="mb-12" key={index}>
+                        <div className="mb-12" key={`${attemptKey}-${index}`}>
                             <Question
                                 question={question}
                                 id={index}

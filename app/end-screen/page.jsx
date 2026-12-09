@@ -1,13 +1,24 @@
 
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { pickRandom } from '../utils'
 import { endMessages } from '../constants/endMessages'
 import { gifs } from '../constants/gifs'
 import useWindowSize from 'react-use/lib/useWindowSize'
 import Confetti from 'react-confetti'
+import { FiRefreshCw } from 'react-icons/fi'
+import LoadingScreen from '../components/LoadingScreen'
+import {
+    getStoredQuizContext,
+    hasValidQuizSettings,
+    savePendingRetakeQuiz,
+    validateAndFilterQuestions,
+} from '../utils/quizUtils'
+
+const RETAKE_ERROR_MESSAGE =
+    'Unable to generate a new quiz. Please try again.'
 
 const EndScreen = () => {
     const router = useRouter()
@@ -16,8 +27,16 @@ const EndScreen = () => {
     const correct = Number(params.get('correct') || 0)
     const incorrect = Number(params.get('incorrect') || 0)
 
+    const urlTopic = params.get('topic')
+    const urlDifficulty = params.get('difficulty')
+    const urlNumQuestions = params.get('numQuestions')
+    const urlLanguage = params.get('language')
+
     const [message, setMessage] = useState('')
     const [gif, setGif] = useState('')
+    const [isRetaking, setIsRetaking] = useState(false)
+    const [retakeError, setRetakeError] = useState('')
+    const retakeInFlightRef = useRef(false)
 
     const { width, height } = useWindowSize()
 
@@ -49,6 +68,109 @@ const EndScreen = () => {
         setMessage(pickRandom(endMessages[grade]))
         setGif(pickRandom(gifs[grade]))
     }, [score])
+
+    useEffect(() => {
+        setIsRetaking(false)
+        setRetakeError('')
+        retakeInFlightRef.current = false
+    }, [score, correct, incorrect])
+
+    const handleRetakeQuiz = async () => {
+        if (isRetaking || retakeInFlightRef.current) return
+
+        setRetakeError('')
+
+        const urlSettings =
+            urlTopic && urlDifficulty && urlNumQuestions
+                ? {
+                      language: urlLanguage || 'environmental science',
+                      difficulty: urlDifficulty,
+                      topic: urlTopic,
+                      numQuestions: Number(urlNumQuestions),
+                  }
+                : null
+
+        const { settings: storedSettings, previousQuestions } =
+            getStoredQuizContext()
+
+        const activeSettings = hasValidQuizSettings(urlSettings)
+            ? urlSettings
+            : hasValidQuizSettings(storedSettings)
+            ? storedSettings
+            : null
+
+        if (!activeSettings) {
+            setRetakeError(RETAKE_ERROR_MESSAGE)
+            return
+        }
+
+        retakeInFlightRef.current = true
+        setIsRetaking(true)
+
+        try {
+            const response = await fetch('/api/chat', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    language: activeSettings.language,
+                    difficulty: activeSettings.difficulty,
+                    topic: activeSettings.topic,
+                    numQuestions: activeSettings.numQuestions,
+                    previousQuestions,
+                }),
+            })
+
+            if (!response.ok) {
+                const errMessage = await response.text()
+                throw new Error(errMessage || 'Failed to generate quiz.')
+            }
+
+            const data = await response.json()
+            const { validQuestions } = validateAndFilterQuestions(
+                data?.questions,
+                previousQuestions
+            )
+
+            if (validQuestions.length !== activeSettings.numQuestions) {
+                throw new Error(
+                    'Generated quiz did not contain the expected number of unique questions.'
+                )
+            }
+
+            const attemptId = `${Date.now()}-${Math.random()
+                .toString(36)
+                .slice(2, 8)}`
+            savePendingRetakeQuiz(attemptId, activeSettings, validQuestions)
+
+            router.push(
+                `/quiz?language=${encodeURIComponent(
+                    activeSettings.language
+                )}&difficulty=${encodeURIComponent(
+                    activeSettings.difficulty
+                )}&topic=${encodeURIComponent(
+                    activeSettings.topic
+                )}&numQuestions=${
+                    activeSettings.numQuestions
+                }&retake=${encodeURIComponent(attemptId)}`
+            )
+        } catch (err) {
+            console.error('Retake quiz failed:', err)
+            setRetakeError(RETAKE_ERROR_MESSAGE)
+            setIsRetaking(false)
+            retakeInFlightRef.current = false
+        }
+    }
+
+    if (isRetaking) {
+        return (
+            <LoadingScreen
+                responseStream=""
+                message="Generating a fresh quiz on the same topic..."
+            />
+        )
+    }
 
     return (
         <main className="min-h-screen grid place-items-center px-4 py-12">
@@ -133,12 +255,35 @@ const EndScreen = () => {
                     environmental knowledge!
                 </p>
 
-                <button
-                    className="mt-8 rounded-lg border-2 border-emerald-400 px-7 py-3 font-semibold uppercase text-emerald-400 transition hover:bg-emerald-400/20"
-                    onClick={() => router.push('/')}
-                >
-                    Try Another Quiz
-                </button>
+                {retakeError && (
+                    <div
+                        role="alert"
+                        className="mx-auto mt-6 max-w-md rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-300"
+                    >
+                        {retakeError}
+                    </div>
+                )}
+
+                <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
+                    <button
+                        type="button"
+                        disabled={isRetaking}
+                        onClick={handleRetakeQuiz}
+                        className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-emerald-500 px-7 py-3 font-semibold uppercase text-stone-950 transition hover:bg-emerald-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        <FiRefreshCw size={18} />
+                        Retake Quiz
+                    </button>
+
+                    <button
+                        type="button"
+                        disabled={isRetaking}
+                        className="w-full sm:w-auto rounded-lg border-2 border-emerald-400 px-7 py-3 font-semibold uppercase text-emerald-400 transition hover:bg-emerald-400/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                        onClick={() => router.push('/')}
+                    >
+                        Try Another Quiz
+                    </button>
+                </div>
             </section>
         </main>
     )

@@ -2,7 +2,10 @@ import Facts from './Facts'
 
 import { Bars } from 'react-loader-spinner'
 
-const LoadingScreen = ({ responseStream }) => {
+const LoadingScreen = ({
+    responseStream = '',
+    message = 'Generating Quiz...',
+}) => {
     return (
         <>
             <div className=' text-white/10 text-xs text-justify'>
@@ -17,13 +20,13 @@ const LoadingScreen = ({ responseStream }) => {
                     {responseStream}
                 </div>
             </div>
-            <div className='min-h-screen grid place-items-center'>
-                <div className='w-[80%] flex flex-col items-center'>
-                    <div className='flex items-center gap-4'>
+            <div className='min-h-screen grid place-items-center px-4'>
+                <div className='w-full max-w-3xl flex flex-col items-center'>
+                    <div className='flex items-center justify-center gap-3 sm:gap-4'>
                         <Bars width='60' height='60' color='#6ee7b7' />
-                        <div className='text-emerald-300 uppercase text-4xl font-bold text-center translate-y-2'>
+                        <div className='text-emerald-300 uppercase text-xl sm:text-3xl md:text-4xl font-bold text-center translate-y-2'>
                             {/* <div className='text-emerald-300 uppercase text-2xl font-bold text-center translate-y-2 bg-gradient-to-r from-emerald-500  to-white/0 bg-clip-text text-transparent'> */}
-                            <p className=' animate-pulse'>Generating Quiz...</p>
+                            <p className=' animate-pulse'>{message}</p>
                             <p className='text-xs text text-emerald-300/40'>
                                 (can take around 20-30 seconds)
                             </p>

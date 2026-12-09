@@ -45,11 +45,9 @@ body {
     z-index: 3;
     width: 100%;
     max-width: 640px;
-    background-image: radial-gradient(
-            at 27% 37%,
+    background-image: radial-gradient(at 27% 37%,
             hsla(215, 98%, 61%, 1) 0px,
-            transparent 0%
-        ),
+            transparent 0%),
         radial-gradient(at 97% 21%, hsla(125, 98%, 72%, 1) 0px, transparent 50%),
         radial-gradient(at 52% 99%, hsla(354, 98%, 61%, 1) 0px, transparent 50%),
         radial-gradient(at 10% 29%, hsla(256, 96%, 67%, 1) 0px, transparent 50%),
@@ -97,9 +95,11 @@ body {
     0% {
         background-position: 0% 50%;
     }
+
     50% {
         background-position: 100% 50%;
     }
+
     100% {
         background-position: 0% 50%;
     }
@@ -123,6 +123,7 @@ option {
     0% {
         background-position: 0 0;
     }
+
     100% {
         background-position: 100% 0;
     }
