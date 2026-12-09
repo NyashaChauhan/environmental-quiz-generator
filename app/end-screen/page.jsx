@@ -1,9 +1,14 @@
-
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { pickRandom } from '../utils'
+import {
+    HOME_FORM_STORAGE_KEY,
+    formatTopicLabel,
+    isPredefinedTopic,
+    resolveEffectiveTopic,
+} from '../utils/topicUtils'
 import { endMessages } from '../constants/endMessages'
 import { gifs } from '../constants/gifs'
 import useWindowSize from 'react-use/lib/useWindowSize'
@@ -27,15 +32,19 @@ const EndScreen = () => {
     const correct = Number(params.get('correct') || 0)
     const incorrect = Number(params.get('incorrect') || 0)
 
-    const urlTopic = params.get('topic')
+    const urlTopic = params.get('topic') || ''
     const urlDifficulty = params.get('difficulty')
     const urlNumQuestions = params.get('numQuestions')
     const urlLanguage = params.get('language')
+
+    const resolvedUrlTopic = resolveEffectiveTopic(urlTopic)
+    const displayTopic = formatTopicLabel(resolvedUrlTopic)
 
     const [message, setMessage] = useState('')
     const [gif, setGif] = useState('')
     const [isRetaking, setIsRetaking] = useState(false)
     const [retakeError, setRetakeError] = useState('')
+    const [retakeTopicLabel, setRetakeTopicLabel] = useState(displayTopic)
     const retakeInFlightRef = useRef(false)
 
     const { width, height } = useWindowSize()
@@ -73,7 +82,8 @@ const EndScreen = () => {
         setIsRetaking(false)
         setRetakeError('')
         retakeInFlightRef.current = false
-    }, [score, correct, incorrect])
+        setRetakeTopicLabel(displayTopic)
+    }, [score, correct, incorrect, displayTopic])
 
     const handleRetakeQuiz = async () => {
         if (isRetaking || retakeInFlightRef.current) return
@@ -81,11 +91,11 @@ const EndScreen = () => {
         setRetakeError('')
 
         const urlSettings =
-            urlTopic && urlDifficulty && urlNumQuestions
+            resolvedUrlTopic && urlDifficulty && urlNumQuestions
                 ? {
                       language: urlLanguage || 'environmental science',
                       difficulty: urlDifficulty,
-                      topic: urlTopic,
+                      topic: resolvedUrlTopic,
                       numQuestions: Number(urlNumQuestions),
                   }
                 : null
@@ -93,10 +103,17 @@ const EndScreen = () => {
         const { settings: storedSettings, previousQuestions } =
             getStoredQuizContext()
 
+        const normalizedStoredSettings = storedSettings
+            ? {
+                  ...storedSettings,
+                  topic: resolveEffectiveTopic(storedSettings.topic),
+              }
+            : null
+
         const activeSettings = hasValidQuizSettings(urlSettings)
             ? urlSettings
-            : hasValidQuizSettings(storedSettings)
-            ? storedSettings
+            : hasValidQuizSettings(normalizedStoredSettings)
+            ? normalizedStoredSettings
             : null
 
         if (!activeSettings) {
@@ -104,6 +121,7 @@ const EndScreen = () => {
             return
         }
 
+        setRetakeTopicLabel(formatTopicLabel(activeSettings.topic))
         retakeInFlightRef.current = true
         setIsRetaking(true)
 
@@ -123,8 +141,15 @@ const EndScreen = () => {
             })
 
             if (!response.ok) {
-                const errMessage = await response.text()
-                throw new Error(errMessage || 'Failed to generate quiz.')
+                const rawMessage = await response.text()
+                let parsedMessage = rawMessage
+                try {
+                    const errJson = rawMessage ? JSON.parse(rawMessage) : null
+                    if (errJson?.error) parsedMessage = errJson.error
+                } catch {
+                    // Plain-text error response
+                }
+                throw new Error(parsedMessage || 'Failed to generate quiz.')
             }
 
             const data = await response.json()
@@ -144,17 +169,19 @@ const EndScreen = () => {
                 .slice(2, 8)}`
             savePendingRetakeQuiz(attemptId, activeSettings, validQuestions)
 
-            router.push(
-                `/quiz?language=${encodeURIComponent(
-                    activeSettings.language
-                )}&difficulty=${encodeURIComponent(
-                    activeSettings.difficulty
-                )}&topic=${encodeURIComponent(
-                    activeSettings.topic
-                )}&numQuestions=${
-                    activeSettings.numQuestions
-                }&retake=${encodeURIComponent(attemptId)}`
-            )
+            const nextParams = new URLSearchParams({
+                language: activeSettings.language,
+                difficulty: activeSettings.difficulty,
+                topic: activeSettings.topic,
+                numQuestions: String(activeSettings.numQuestions),
+                retake: attemptId,
+            })
+
+            if (!isPredefinedTopic(activeSettings.topic)) {
+                nextParams.set('custom', '1')
+            }
+
+            router.push(`/quiz?${nextParams.toString()}`)
         } catch (err) {
             console.error('Retake quiz failed:', err)
             setRetakeError(RETAKE_ERROR_MESSAGE)
@@ -163,18 +190,29 @@ const EndScreen = () => {
         }
     }
 
+    const handleTryAnotherQuiz = () => {
+        if (typeof window !== 'undefined') {
+            try {
+                window.sessionStorage.removeItem(HOME_FORM_STORAGE_KEY)
+            } catch {
+                // Ignore storage errors
+            }
+        }
+        router.push('/')
+    }
+
     if (isRetaking) {
         return (
             <LoadingScreen
                 responseStream=""
                 message="Generating a fresh quiz on the same topic..."
+                topicLabel={retakeTopicLabel}
             />
         )
     }
 
     return (
         <main className="min-h-screen grid place-items-center px-4 py-12">
-            
             {percentage >= 80 && (
                 <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
                     <Confetti
@@ -187,7 +225,6 @@ const EndScreen = () => {
                 </div>
             )}
 
-
             <section className="z-10 w-full max-w-2xl text-center">
                 <p className="text-sm uppercase tracking-[0.25em] text-emerald-400">
                     Environmental Quiz Generator
@@ -196,6 +233,12 @@ const EndScreen = () => {
                 <h1 className="mt-5 text-4xl sm:text-5xl font-bold">
                     {resultTitle}
                 </h1>
+
+                {displayTopic && (
+                    <p className="mt-3 text-sm sm:text-base font-medium text-emerald-300">
+                        Topic: {displayTopic}
+                    </p>
+                )}
 
                 <div className="mt-8 rounded-2xl border border-emerald-400/40 p-8">
                     <p className="text-sm uppercase tracking-widest text-white/70">
@@ -208,14 +251,18 @@ const EndScreen = () => {
 
                     <div className="mt-6 grid grid-cols-2 gap-4">
                         <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/30 p-4">
-                            <p className="text-sm text-white/70">Correct Answers</p>
+                            <p className="text-sm text-white/70">
+                                Correct Answers
+                            </p>
                             <p className="mt-2 text-3xl font-bold text-emerald-400">
                                 {correct}
                             </p>
                         </div>
 
                         <div className="rounded-xl bg-red-500/10 border border-red-400/30 p-4">
-                            <p className="text-sm text-white/70">Incorrect Answers</p>
+                            <p className="text-sm text-white/70">
+                                Incorrect Answers
+                            </p>
                             <p className="mt-2 text-3xl font-bold text-red-400">
                                 {incorrect}
                             </p>
@@ -279,7 +326,7 @@ const EndScreen = () => {
                         type="button"
                         disabled={isRetaking}
                         className="w-full sm:w-auto rounded-lg border-2 border-emerald-400 px-7 py-3 font-semibold uppercase text-emerald-400 transition hover:bg-emerald-400/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
-                        onClick={() => router.push('/')}
+                        onClick={handleTryAnotherQuiz}
                     >
                         Try Another Quiz
                     </button>
